@@ -37,6 +37,8 @@ pnpm desktop
 
 `pnpm desktop` 先准备 QEMU，再启动 Vite 和 Tauri。日常只改前端时可使用热更新。单独运行 `pnpm dev` 只有 Web 页面，缺少桌面命令。
 
+在 VS Code 中打开仓库根目录，安装 CodeLLDB 并完成 `pnpm install --frozen-lockfile` 后，按 **F5** 选择 **EtchForge (Rust + Tauri)**。启动任务会准备缺失的 QEMU、构建 Vue 页面并编译 Rust 调试程序。F5 将页面嵌入程序，无需另开 Vite 服务。升级本机 QEMU 后可运行 `pnpm prepare:qemu` 刷新缓存。
+
 ```sh
 pnpm package
 python3 scripts/test-bundled.py --app

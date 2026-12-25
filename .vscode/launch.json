@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "EtchForge (Rust + Tauri)",
+      "type": "lldb",
+      "request": "launch",
+      "preLaunchTask": "EtchForge: Debug build",
+      "program": "${workspaceFolder}/target/debug/etchforge",
+      "windows": {
+        "program": "${workspaceFolder}/target/debug/etchforge.exe"
+      },
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

@@ -1,6 +1,37 @@
 {
   "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "osx": {
+    "options": {
+      "env": {
+        "PATH": "${workspaceFolder}/target/local-node/bin:${userHome}/.cargo/bin:/opt/homebrew/bin:${env:PATH}"
+      }
+    }
+  },
   "tasks": [
+    {
+      "label": "EtchForge: Debug build",
+      "type": "shell",
+      "dependsOrder": "sequence",
+      "dependsOn": ["EtchForge: Prepare QEMU", "EtchForge: Build Vue"],
+      "command": "cargo build --locked -p etchforge --bin etchforge --features tauri/custom-protocol",
+      "problemMatcher": "$codelldb-rustc"
+    },
+    {
+      "label": "EtchForge: Prepare QEMU",
+      "type": "shell",
+      "command": "python3 scripts/bundle-qemu.py --if-missing",
+      "windows": { "command": "python scripts/bundle-qemu.py --if-missing" },
+      "problemMatcher": []
+    },
+    {
+      "label": "EtchForge: Build Vue",
+      "type": "shell",
+      "command": "node node_modules/vite/bin/vite.js build",
+      "problemMatcher": []
+    },
     {
       "label": "EtchForge: Desktop",
       "type": "shell",

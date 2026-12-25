@@ -89,12 +89,18 @@ def windows_stage(src, dst):
 
 
 def main():
+    triple = re.search(r"host: (\S+)", run("rustc", "-vV"))[1]
+    exe = BIN / ("etchforge-qemu-" + triple + (".exe" if WIN else ""))
+    manifest_path = ROOT / "manifest.json"
+    if "--if-missing" in sys.argv and exe.is_file() and manifest_path.is_file():
+        cached = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if cached["target"] == triple and all((LIB / name).is_file() for name in cached["libraries"]):
+            print(cached["version"], triple, "already staged")
+            return
     source = os.getenv("QEMU_IMG_PATH") or shutil.which("qemu-img")
     if not source:
         sys.exit("Install qemu-img or set QEMU_IMG_PATH to its executable.")
     src = Path(source).resolve(strict=True)
-    triple = re.search(r"host: (\S+)", run("rustc", "-vV"))[1]
-    exe = BIN / ("etchforge-qemu-" + triple + (".exe" if WIN else ""))
     if ROOT.is_symlink() or BIN.is_symlink() or exe.is_symlink():
         sys.exit("Refusing symlinked staging paths")
     if ROOT.exists():
@@ -124,7 +130,7 @@ def main():
             for v in re.findall(r"minos ([0-9.]+)", run("otool", "-l", binary)):
                 versions.append(tuple(map(int, v.split("."))))
         manifest["minimumSystemVersion"] = ".".join(map(str, max(versions)))
-    (ROOT / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(version, triple, len(manifest["libraries"]), "libraries")
 
 
