@@ -69,21 +69,21 @@ python3 scripts/test-bundled.py
 
 ## 通过 GitHub Actions 发布四平台安装包
 
-将包含[发布工作流](.github/workflows/release.yml)的提交推送到 `master` 或 `main` 会自动触发发布。工作流从 [Cargo.toml](Cargo.toml) 的 `[workspace.package].version` 读取版本，例如 `0.2.0` 对应 `v0.2.0`，无需手动打标签。**首次推送未发布的版本时，四个平台全部成功后会自动公开 Release。** 发布前请核对上文的签名和许可说明。
+[发布工作流](.github/workflows/release.yml)仅手动触发。推送代码后，在 GitHub 的 **Actions → Release EtchForge → Run workflow** 选择 `master` 或 `main`，点击 **Run workflow**。**四个平台全部构建并验证成功后，工作流会自动公开 Release。** 运行前请核对上文的签名和许可说明。
 
-同版本已发布时直接跳过构建。发布新版本前，更新工作区版本和 `Cargo.lock`。默认分支包含此工作流后，也可在 **Actions → Release EtchForge → Run workflow** 选择 `master` 或 `main` 运行。
+工作流从 [Cargo.toml](Cargo.toml) 的 `[workspace.package].version` 读取版本，例如 `0.2.0` 对应 `v0.2.0`，无需手动打标签。同版本已发布时直接跳过构建。发布新版本前，更新工作区版本和 `Cargo.lock`。
 
 | 目标 | 构建依赖 | 产物 |
 | --- | --- | --- |
 | macOS ARM64 | Homebrew QEMU | DMG |
-| Windows x64 | [MSYS2 UCRT64 QEMU image utility](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-qemu-image-util)、binutils、WebView2 | NSIS EXE |
+| Windows x64 | [MSYS2 UCRT64 QEMU image utility](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-qemu-image-util)、binutils、Windows SDK（`mt.exe`）、WebView2 | NSIS EXE |
 | Linux x64、ARM64 | Ubuntu 24.04 原生 runner、WebKitGTK 4.1、qemu-utils | 各架构 DEB |
 
 每个平台测试内置 QEMU、构建安装包并直接上传到同一个 GitHub Release 草稿，例如 `EtchForge-v0.2.0-linux-arm64.deb`。工作流不保存 Actions artifacts 或依赖缓存。发布前会核对草稿对应的提交、四个文件名、上传状态和文件大小。
 
 任一平台失败时，草稿保持未公开。可在原运行中选择 **Re-run failed jobs** 补齐安装包。若要用新提交重发同一版本，先确认并删除旧提交的未发布草稿，或升级版本号。工作流不会混用不同提交的安装包，也不会移动已有标签。
 
-非 Mac 平台还需验证安装后的库搜索、中文路径、子进程退出、文件权限和系统 WebView。Linux 包使用宿主 glibc。构建脚本仅处理当前 CPU 架构。
+Windows 打包时为内置的 `qemu-img` 启用 [UTF-8 进程代码页](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)，支持 Windows 10 1903 及以上版本的中文路径。非 Mac 平台还需验证安装后的库搜索、中文路径、子进程退出、文件权限和系统 WebView。Linux 包使用宿主 glibc。构建脚本仅处理当前 CPU 架构。
 
 ## 代码结构
 

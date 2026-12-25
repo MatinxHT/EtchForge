@@ -88,13 +88,29 @@ def windows_stage(src, dst):
             windows_stage(path, target)
 
 
+def windows_enable_utf8(exe):
+    # qemu-img uses narrow argv and Win32 file APIs. Set the code page on
+    # the staged process itself so both tests and installed builds use UTF-8.
+    mt = shutil.which("mt.exe")
+    if not mt:
+        sdk = Path(os.environ["ProgramFiles(x86)"]) / "Windows Kits/10/bin"
+        mt = max(sdk.glob("10.*/x64/mt.exe"), default=None)
+    if not mt:
+        sys.exit("Install the Windows SDK or add its mt.exe to PATH.")
+    manifest = Path(__file__).with_name("qemu-img.exe.manifest")
+    subprocess.run([mt, "-nologo", "-manifest", manifest, f"-outputresource:{exe};#1"],
+                   check=True)
+
+
 def main():
     triple = re.search(r"host: (\S+)", run("rustc", "-vV"))[1]
     exe = BIN / ("etchforge-qemu-" + triple + (".exe" if WIN else ""))
     manifest_path = ROOT / "manifest.json"
     if "--if-missing" in sys.argv and exe.is_file() and manifest_path.is_file():
         cached = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if cached["target"] == triple and all((LIB / name).is_file() for name in cached["libraries"]):
+        if (cached["target"] == triple
+                and (not WIN or cached.get("activeCodePage") == "UTF-8")
+                and all((LIB / name).is_file() for name in cached["libraries"])):
             print(cached["version"], triple, "already staged")
             return
     source = os.getenv("QEMU_IMG_PATH") or shutil.which("qemu-img")
@@ -111,6 +127,7 @@ def main():
         mac_stage(src, exe)
     elif WIN:
         windows_stage(src, exe)
+        windows_enable_utf8(exe)
         notices = src.parent.parent / "share" / "licenses"
         if notices.exists():
             shutil.copytree(notices, ROOT / "licenses")
@@ -124,6 +141,8 @@ def main():
     version = subprocess.check_output([exe, "--version"], env=env, text=True).splitlines()[0]
     manifest = dict(version=version, target=triple, system=platform.system(),
                     libraries=sorted(p.name for p in LIB.iterdir()), source="https://www.qemu.org/download/")
+    if WIN:
+        manifest["activeCodePage"] = "UTF-8"
     if MAC:
         versions = [(12, 3)]  # WKWebView with native <dialog> support
         for binary in [exe, *LIB.iterdir()]:
