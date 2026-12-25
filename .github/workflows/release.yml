@@ -1,153 +1,184 @@
-name: Release
+name: Release EtchForge
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: release
+  group: etchforge-release
   cancel-in-progress: false
-
-defaults:
-  run:
-    shell: bash
 
 jobs:
   prepare:
-    name: Check version
-    if: github.ref == 'refs/heads/main'
+    name: Prepare draft release
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      publish: ${{ steps.version.outputs.publish }}
+      tag: ${{ steps.draft.outputs.tag }}
+      release_id: ${{ steps.draft.outputs.release_id }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
         with:
-          dotnet-version: 10.0.x
-      - name: Read project version and check existing releases
-        id: version
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check workspace version and create or resume draft
+        id: draft
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(dotnet msbuild EtchForge.csproj -getProperty:Version -nologo)"
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
           if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Expected a stable major.minor.patch version, got: $version"
+            echo "::error::Expected a stable major.minor.patch workspace version."
             exit 1
           fi
           tag="v$version"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/published-tags.txt"
-          if grep -Fxq "$tag" "$RUNNER_TEMP/published-tags.txt"; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "### $tag is already published; no new release needed." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          release=$(gh api --paginate --slurp "$releases?per_page=100" |
+            jq -c --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | sort_by(.draft) | first')
+          if [[ "$release" != null && "$(jq -r '.draft' <<< "$release")" != true ]]; then
+            echo "### $tag is already published. Skipping build." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          if git show-ref --verify --quiet "refs/tags/$tag" &&
+             [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "::error::$tag points to another commit. Bump the workspace version."
+            exit 1
+          fi
+          if [[ "$release" == null ]]; then
+            release=$(gh api "$releases" -f tag_name="$tag" -f name="EtchForge $tag" \
+              -f target_commitish="$GITHUB_SHA" -F draft=true -F generate_release_notes=true)
+          elif [[ "$(jq -r '.target_commitish' <<< "$release")" != "$GITHUB_SHA" ]]; then
+            echo "::error::The $tag draft belongs to another commit. Resolve that draft before retrying."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "release_id=$(jq -er '.id' <<< "$release")" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.name }}
+    name: Build ${{ matrix.platform }}
     needs: prepare
-    if: needs.prepare.outputs.publish == 'true'
+    if: needs.prepare.outputs.release_id != ''
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: windows-x64, os: windows-latest, rid: win-x64 }
-          - { name: macos-arm64, os: macos-latest, rid: osx-arm64 }
-          - { name: linux-x64, os: ubuntu-latest, rid: linux-x64 }
-          - { name: linux-arm64, os: ubuntu-24.04-arm, rid: linux-arm64 }
-    runs-on: ${{ matrix.os }}
-    env:
-      PACKAGE_NAME: EtchForge-${{ needs.prepare.outputs.tag }}-${{ matrix.name }}
+          - platform: macos-arm64
+            os: macos-latest
+            format: dmg
+            extension: dmg
+          - platform: windows-x64
+            os: windows-latest
+            format: nsis
+            extension: exe
+          - platform: linux-x64
+            os: ubuntu-24.04
+            format: deb
+            extension: deb
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            format: deb
+            extension: deb
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v6
         with:
-          dotnet-version: 10.0.x
-      - name: Publish and package (macOS app bundle)
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5
+        with:
+          cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev \
+            build-essential pkg-config libxdo-dev patchelf qemu-utils
+      - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
-          ./scripts/package-macos.sh arm64 --self-contained
-          ditto -c -k --keepParent dist/${{ matrix.rid }}/EtchForge.app "$PACKAGE_NAME.zip"
-          echo "ASSET=$PACKAGE_NAME.zip" >> "$GITHUB_ENV"
-      - name: Publish
-        if: runner.os != 'macOS'
-        run: >
-          dotnet publish EtchForge.csproj -c Release -r ${{ matrix.rid }}
-          --self-contained true -p:UseAppHost=true -o publish
-      - name: Package
-        if: runner.os != 'macOS'
+          test "$(uname -m)" = arm64
+          brew list --versions qemu || brew install qemu
+      - name: Install Windows QEMU image tool and objdump
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          cache: false
+          update: true
+          install: mingw-w64-ucrt-x86_64-qemu-image-util mingw-w64-ucrt-x86_64-binutils
+      - name: Locate Windows QEMU
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: echo "QEMU_IMG_PATH=$(cygpath -m /ucrt64/bin/qemu-img.exe)" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Stage native QEMU and libraries
+        run: python scripts/bundle-qemu.py
+      - name: Test core with staged QEMU
+        run: python scripts/test-bundled.py
+      - name: Build native package
+        run: node scripts/package.mjs
+      - name: Verify macOS app with its actual bundled executable
+        if: runner.os == 'macOS'
+        run: python scripts/test-bundled.py --app
+      - name: Upload installer directly to draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          PLATFORM: ${{ matrix.platform }}
+          FORMAT: ${{ matrix.format }}
+          EXTENSION: ${{ matrix.extension }}
         run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "$PACKAGE_NAME.zip" ./publish/*
-            echo "ASSET=$PACKAGE_NAME.zip" >> "$GITHUB_ENV"
-          else
-            tar -czf "$PACKAGE_NAME.tar.gz" -C publish .
-            echo "ASSET=$PACKAGE_NAME.tar.gz" >> "$GITHUB_ENV"
-          fi
-      - name: Store package for release
-        uses: actions/upload-artifact@v7
-        with:
-          name: package-${{ matrix.name }}
-          path: ${{ env.ASSET }}
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-          overwrite: true
-
-  release:
-    name: Publish versioned release
-    needs: [prepare, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: package-*
-          path: release-assets
-          merge-multiple: true
-      - name: Verify packages and publish
-        run: |
-          for package in windows-x64.zip macos-arm64.zip linux-x64.tar.gz linux-arm64.tar.gz; do
-            test -s "release-assets/EtchForge-$RELEASE_TAG-$package"
-          done
-
-          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            if [[ "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" != "$GITHUB_SHA" ]]; then
-              echo "::error::$RELEASE_TAG already points to another commit. Bump the project version."
-              exit 1
-            fi
-          fi
-
-          release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" | \
-            jq -sc --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)][0] // null')"
-          if [[ "$release" == "null" ]]; then
-            gh release create "$RELEASE_TAG" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "$RELEASE_TAG" --generate-notes --draft
-          elif [[ "$(jq -r '.draft' <<< "$release")" != "true" ]]; then
-            echo "$RELEASE_TAG is already published; leaving it unchanged."
-            exit 0
-          elif [[ "$(jq -r '.target_commitish' <<< "$release")" != "$GITHUB_SHA" ]]; then
-            echo "::error::Existing draft targets another commit. Rerun its workflow or bump the project version."
+          set -euo pipefail
+          shopt -s nullglob
+          files=(target/release/bundle/"$FORMAT"/*."$EXTENSION")
+          if [[ ${#files[@]} != 1 || ! -s "${files[0]}" ]]; then
+            echo "::error::Expected exactly one non-empty $PLATFORM installer."
             exit 1
           fi
+          asset="EtchForge-$TAG-$PLATFORM.$EXTENSION"
+          mv "${files[0]}" "$asset"
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            --jq 'select(.draft) | .tag_name + "@" + .target_commitish')
+          [[ "$draft" == "$TAG@$GITHUB_SHA" ]] || { echo "::error::Draft changed during build."; exit 1; }
+          gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
 
-          gh release upload "$RELEASE_TAG" release-assets/* \
-            --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" --draft=false
-          echo "### Published $RELEASE_TAG with all four platform packages." >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    name: Verify installers and publish
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+    steps:
+      - name: Publish only the complete draft for this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$endpoint" | jq -e --arg tag "$TAG" --arg sha "$GITHUB_SHA" '
+            .draft and .tag_name == $tag and .target_commitish == $sha and
+            (.assets | all(.state == "uploaded" and .size > 0)) and
+            ([.assets[].name] | sort) == ([
+              "EtchForge-\($tag)-macos-arm64.dmg",
+              "EtchForge-\($tag)-windows-x64.exe",
+              "EtchForge-\($tag)-linux-x64.deb",
+              "EtchForge-\($tag)-linux-arm64.deb"
+            ] | sort)' || { echo "::error::Draft or installer list does not match this build."; exit 1; }
+          url=$(gh api --method PATCH "$endpoint" -F draft=false --jq .html_url)
+          echo "### Published [$TAG]($url)" >> "$GITHUB_STEP_SUMMARY"
