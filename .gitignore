@@ -12,3 +12,12 @@ converted/
 *.qcow2
 *.vmdk
 dist/
+
+/node_modules/
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/binaries/
+/src-tauri/qemu/
+/.pnpm-store/
+*.tsbuildinfo

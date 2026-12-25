@@ -1,8 +1,8 @@
 # Application icon
 
-`etchforge.png` is the transparent master used by Avalonia windows.
+`etchforge.png` is the transparent master used by the Vue header and Tauri bundles.
 `etchforge.ico` contains 16, 24, 32, 48, 64, 128 and 256 px images and is embedded as the executable icon.
-`etchforge.icns` contains macOS icon representations from 16 to 1024 px and is copied into the `.app` bundle by `scripts/package-macos.sh`.
+`etchforge.icns` contains macOS icon representations from 16 to 1024 px and is bundled by Tauri in the macOS application.
 
 Generated with the built-in imagegen tool. Final prompt:
 
