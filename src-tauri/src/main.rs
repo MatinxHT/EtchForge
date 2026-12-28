@@ -214,7 +214,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     {
         None
     } else {
-        Some(app.path().resource_dir()?.join("qemu/lib"))
+        // Portable builds keep QEMU's libraries beside the app on every platform.
+        Some(exe.with_file_name("qemu").join("lib"))
     };
     let qemu = Qemu::new(exe, lib);
     let version = qemu.version().unwrap_or_default();

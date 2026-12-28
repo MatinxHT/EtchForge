@@ -1,8 +1,10 @@
 # EtchForge
 
-基于 Rust、Tauri 2、Vue 3 和 TypeScript 的本地磁盘镜像检查与转换工具。当前版本为 macOS Apple Silicon 原型。安装包内置 `qemu-img` 及其所需动态库，运行时无需安装 QEMU、Node 或 Rust。
+基于 Rust、Tauri 2、Vue 3 和 TypeScript 的本地磁盘镜像检查与转换工具。发布压缩包内置 `qemu-img` 及其所需动态库，运行时无需安装 EtchForge、QEMU、Node 或 Rust。
 
 ## 使用
+
+下载对应平台的压缩包并完整解压。Windows 打开 `EtchForge/EtchForge.exe`，macOS 打开 `EtchForge.app`，Linux 运行 `./EtchForge/etchforge`。移动程序时请保留整个目录。Windows 需要 WebView2 运行时，Linux 需要与 Ubuntu 24.04 兼容的 glibc、GTK 3 和 WebKitGTK 4.1。
 
 1. 选择或拖入一个本地镜像。应用读取分区信息并流式计算所选文件的 SHA-256 和 MD5。容器文件的哈希不代表整条后备链，也不等于还原后的 RAW 哈希。
 2. 在「镜像详情」中查看分区、卷标、引导线索和容器元数据，或粘贴预期的 SHA-256 核对。设置中可切换简体中文和 English。
@@ -41,10 +43,10 @@ pnpm desktop
 
 ```sh
 pnpm package
-python3 scripts/test-bundled.py --app
+python3 scripts/test-bundled.py --archive target/release/bundle/EtchForge.zip
 ```
 
-产物位于 `target/release/bundle/macos/EtchForge.app` 和 `target/release/bundle/dmg/`。打包脚本递归收集 Homebrew 动态库、重写加载路径、重新签名，检查是否仍引用 Homebrew，并验证 DMG。最低系统版本取 WebView 基线和各 Mach-O 依赖声明的最高值。当前本机 QEMU 11.1.2 对应 macOS 27.0，面向更早系统时需要换用兼容的工具链和依赖并在相应机器上验证。
+产物位于 `target/release/bundle/macos/EtchForge.app` 和 `target/release/bundle/EtchForge.zip`。打包脚本递归收集 Homebrew 动态库、重写加载路径、重新签名，检查是否仍引用 Homebrew，再压缩应用。最低系统版本取 WebView 基线和各 Mach-O 依赖声明的最高值。当前本机 QEMU 11.1.2 对应 macOS 27.0，面向更早系统时需要换用兼容的工具链和依赖并在相应机器上验证。
 
 原型使用 ad-hoc 本地签名，未经 Developer ID 签名和 Apple 公证。公开分发前还需审核 QEMU 与每个运行库的许可、对应源码及构建材料的提供方式。脚本会收集本地可用的许可文本和库清单。参考 [QEMU 许可证说明](https://www.qemu.org/docs/master/about/license.html)。
 
@@ -67,7 +69,7 @@ python3 scripts/test-bundled.py
 
 目前未验证真实虚拟机启动、所有后备链、超大磁盘或跨越 2 GB 的分卷边界。
 
-## 通过 GitHub Actions 发布四平台安装包
+## 通过 GitHub Actions 发布四平台便携压缩包
 
 [发布工作流](.github/workflows/release.yml)仅手动触发。推送代码后，在 GitHub 的 **Actions → Release EtchForge → Run workflow** 选择 `master` 或 `main`，点击 **Run workflow**。**四个平台全部构建并验证成功后，工作流会自动公开 Release。** 运行前请核对上文的签名和许可说明。
 
@@ -75,15 +77,15 @@ python3 scripts/test-bundled.py
 
 | 目标 | 构建依赖 | 产物 |
 | --- | --- | --- |
-| macOS ARM64 | Homebrew QEMU | DMG |
-| Windows x64 | [MSYS2 UCRT64 QEMU image utility](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-qemu-image-util)、binutils、Windows SDK（`mt.exe`）、WebView2 | NSIS EXE |
-| Linux x64、ARM64 | Ubuntu 24.04 原生 runner、WebKitGTK 4.1、qemu-utils | 各架构 DEB |
+| macOS ARM64 | Homebrew QEMU | ZIP，包含完整的 `.app` |
+| Windows x64 | [MSYS2 UCRT64 QEMU image utility](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-qemu-image-util)、binutils、Windows SDK（`mt.exe`）、WebView2 | ZIP，包含可直接运行的 `EtchForge.exe` |
+| Linux x64、ARM64 | Ubuntu 24.04 原生 runner、WebKitGTK 4.1、qemu-utils | 各架构 tar.gz，保留执行权限 |
 
-每个平台测试内置 QEMU、构建安装包并直接上传到同一个 GitHub Release 草稿，例如 `EtchForge-v0.2.0-linux-arm64.deb`。工作流不保存 Actions artifacts 或依赖缓存。发布前会核对草稿对应的提交、四个文件名、上传状态和文件大小。
+每个平台运行 `pnpm package`，将压缩包解压到临时目录，检查动态库清单并用解压后的 QEMU 运行核心测试。通过后直接上传到同一个 GitHub Release 草稿，例如 `EtchForge-v0.2.0-windows-x64.zip` 和 `EtchForge-v0.2.0-linux-arm64.tar.gz`。工作流不保存 Actions artifacts 或依赖缓存。发布前会核对草稿对应的提交、四个文件名、上传状态和文件大小。
 
-任一平台失败时，草稿保持未公开。可在原运行中选择 **Re-run failed jobs** 补齐安装包。若要用新提交重发同一版本，先确认并删除旧提交的未发布草稿，或升级版本号。工作流不会混用不同提交的安装包，也不会移动已有标签。
+任一平台失败时，草稿保持未公开。可在原运行中选择 **Re-run failed jobs** 补齐压缩包。若要用新提交重发同一版本，先确认并删除旧提交的未发布草稿，或升级版本号。工作流不会混用不同提交的产物，也不会移动已有标签。
 
-Windows 打包时为内置的 `qemu-img` 启用 [UTF-8 进程代码页](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)，支持 Windows 10 1903 及以上版本的中文路径。非 Mac 平台还需验证安装后的库搜索、中文路径、子进程退出、文件权限和系统 WebView。Linux 包使用宿主 glibc。构建脚本仅处理当前 CPU 架构。
+Windows 打包时为内置的 `qemu-img` 启用 [UTF-8 进程代码页](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page)，支持 Windows 10 1903 及以上版本的中文路径。目标系统上的图形界面、系统 WebView 和文件权限仍需实机验证。构建脚本仅处理当前 CPU 架构。
 
 ## 代码结构
 

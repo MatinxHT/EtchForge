@@ -9,7 +9,7 @@
     "prepare:qemu": "python3 scripts/bundle-qemu.py",
     "tauri": "tauri",
     "desktop": "pnpm prepare:qemu && tauri dev",
-    "package": "pnpm prepare:qemu && node scripts/package.mjs",
+    "package": "node scripts/package.mjs",
     "format": "prettier --write src vite.config.ts index.html && cargo fmt --all"
   },
   "dependencies": {
